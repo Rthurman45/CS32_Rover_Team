@@ -1,64 +1,133 @@
-
-# RFC: [intergrating old objet detection into ros2]
-
+# RFC: Porting the Rover Object Detection Stack to ROS 2 Jazzy
 
 | Field | Value |
-| --- | --- |
-| Author |Robert Thurman |
+|---|---|
+| Author | Robert Thurman |
 | Date | 2026-10-25 |
 | Status | Proposed |
 | Decision Date | TBD |
 | Deciders | Jared, Zion, Noah |
 | Superseded By | N/A |
 
-## Problem and Context
+## 1. Problem and Context
 
-The current object detection software works, but it is not very maintainable on the old system that was used. The rover team/project is updating its software to Ubuntu 24.04 and switching to Jazzy.
+**The project.** We are a student rover team entering the University Rover Challenge (URC) 2027, held June 2-5, 2027 at the Mars Desert Research Station in Utah (URC 2027 Requirements and Guidelines, §3.a.iv), and CIRC Summer 2027, the Canadian International Rover Challenge, held August 6-9, 2027 in Drumheller, Alberta (CIRC 2027 Rules and Guidelines, General §1). URC's Autonomy Mission requires the rover to find posts marked with ArUco tags (4x4_50 library, 20 x 20 cm faces) and stop within 1 m (§1.e.xii, §1.e.xvii), to recognize a sign or gesture from an astronaut (§1.e.vi), and to pick up a rock pick hammer (§1.e.viii). Equipment Servicing uses ArUco-guided autonomous typing (§1.d.ii). CIRC's Automated Demolition and Clearing task reads five ArUco markers on a job board and locates a detonation button by four markers; Reactor Recovery locates debris by warning-light color (CIRC 2027 Competition Tasks page). CIRC uses the 4x4_100 ArUco dictionary and requires the scanning software to run on the rover or base station and show its result to the judge automatically (Autonomy Guidelines); URC uses 4x4_50. Object detection reads camera frames, runs a trained model, and publishes what it sees (class, position, confidence) for navigation and mission logic. [TODO: state which of these targets the old detector handles today.] Its users are the other subsystem owners.
 
-We need to update the old system to work on the new software and get it into a more stable state so that adding new features and objects is an easier task. The decisions we need to make are what to keep of the old software and how to make it more sustainable for future work. If we don’t make these decisions, the object detection will be faulty and extremely difficult to maintain in the future.
-## Options
+**The part this decision touches.** The detector is the only major subsystem still on the old software stack. The rest of the rover is moving to Ubuntu 24.04 and ROS 2 Jazzy. **What the old system contains:** [TODO: 3-4 sentences for a newcomer: language, ROS nodes, the model and framework, camera input, output message type, with file paths and commit hash]. It was written for [TODO: previous OS and ROS version] and "works, but only there." Adding a new object class today means editing code in several places ([TODO: file paths]).
+
+**What Jazzy changes:** Jazzy is a long-term-support release with Ubuntu 24.04 as a Tier 1 platform, and it recommends Gazebo Harmonic through new `gz_*_vendor` packages (ROS 2 Jazzy release page, https://docs.ros.org/en/jazzy/Releases/Release-Jazzy-Jalisco.html). For our code, that means editing it to work with the new package versions. The team chose these packages expecting better performance and easier integration of new features. Neither is measured yet; Section 4, step 4 tests the first. [TODO: name the packages with old and new versions.]
+
+**The decision.** This RFC decides one thing: how to bring the detector onto Jazzy, by porting the existing code, rewriting it, or leaving it alone. Maintainability is a criterion for judging them, not a second decision. A larger redesign would need its own RFC; Option A includes only a limited refactor that must pass the Section 4 checks.
+
+**Why now, and what happens if we do nothing.** The rest of the rover is moving to Jazzy, and the detector cannot exchange messages with it until ported. URC's Preliminary Design Review is due December 2, 2026, and judges assess readiness then (§3.a.ii). The System Acceptance Review, due March 5, 2027, is a competitive demonstration of each mission's capabilities, and only the top 36 teams are invited to the field (§3.a.iii). The URC Autonomy Mission is worth 100 of 500 points (§1.a.i, §1.e), and CIRC allocates part of its task points to autonomy (Rover Rules §8). If we do nothing, the rover cannot complete these detection tasks, or must run a second, unsupported environment alongside the main one, and we lose review points and testing time.
+
+## 2. Options
+
+### Option A: Port the existing system and refactor as we go
+
+Keep the current model, nodes, and message flow. Update dependencies and APIs for Jazzy, fix what breaks, then clean up what makes changes hard (hard-coded class lists, scattered configuration).
+
+- **Benefits:** The model and pipeline worked on the old setup, so accuracy and speed only need re-measuring. Effort goes into what is actually broken.
+- **Costs:** Time is low only if the code's coupling to old APIs is shallow, which is unverified. Refactoring while porting risks masking regressions, and old design weaknesses stay.
+- **Right choice when:** the old code builds and publishes one correct detection on Jazzy within the Section 4 time box, and baseline accuracy and speed are acceptable for the competitions.
+
+### Option B: Rebuild the detector from scratch on Jazzy
+
+Design a new package for Jazzy, retrain or fine-tune a model, and write a new interface to the rover.
+
+- **Benefits:** A clean code base with current ROS 2 patterns.
+- **Costs:** Medium to high time. We would rebuild capture, retrain and validate a model, and rebuild the output interface before testing anything new. Performance is unknown until training finishes, and we could end up less accurate than today.
+- **Right choice when:** the old code cannot build and run without rewriting most of it, or the baseline shows the current model is not good enough for the competitions, so retraining is needed anyway.
+
+### Option C: Do nothing
+
+Leave the detector as is while the rest of the rover runs on Jazzy.
+
+- **Benefits:** Zero effort now.
+- **Costs:** The detector cannot join the new system. We would run two incompatible environments with a fragile bridge, or go without detection, and the old environment gets harder to reproduce as its packages age.
+- **Right choice when:** the team decides to forgo the detection-dependent points. CIRC does not require autonomy (Rover Rules §8), but URC's Autonomy Mission carries 100 of 500 points, so C is the baseline to beat.
+
+## 3. Technical Tradeoff Analysis
+
+**Platform support (outside evidence).** Jazzy is a long-term-support release supported until the end of May 2029, with Ubuntu 24.04 as a Tier 1 platform (Open Robotics announcement, https://openrobotics.org/blog/2024/5/ros-jazzy-jalisco-released; release page, https://docs.ros.org/en/jazzy/Releases/Release-Jazzy-Jalisco.html; REP 2000, https://www.ros.org/reps/rep-2000.html). A and B both land on a supported combination. C leaves the detector on software that stops receiving fixes before the rest of our stack.
+
+**Performance.** A keeps the trained model, so we expect similar accuracy and speed, but that is an expectation: no baseline is recorded yet, and newer libraries or camera drivers can change preprocessing or latency. [TODO: baseline precision, recall, p50 and p95 latency, and frames per second on rover hardware, with the evaluation script and results file path.] B has no performance data until a new model is trained, and matching the old numbers will likely take at least one full train-evaluate-fix cycle. [TODO: size of our labeled dataset and where it lives.]
+
+**Complexity.** A's work is, in the team's assessment, editing existing code to use the new package interfaces: changed imports, replaced deprecated calls, updated message and launch definitions. The Jazzy release notes, with their long-form changelog, list changes since the previous release and give us a checklist to size the work (https://docs.ros.org/en/jazzy/Releases/Release-Jazzy-Jalisco.html). [TODO: cite the changelog entries for the packages we actually use.] B is more complex because we would build and validate capture, inference, and publishing from nothing.
+
+**Maintainability.** This is B's real advantage: a fresh design can make "add a new object" a configuration change. A reaches part of that only by deliberate refactoring. Mixing a port and a refactor hides which change broke something, so we port first, pass the baseline checks, then refactor in small commits that each re-run them.
+
+**Evidence from this project.** [TODO: run a quick build of the old package on Ubuntu 24.04 with Jazzy; record the command, error count and type (API changes versus missing dependencies), repository path, commit hash, and a `grep` count of files using deprecated APIs.]
+
+**Uncertainty.** We do not know how tightly the old code depends on old APIs, or whether the old model is accurate enough for the 2027 rules, so time estimates are guesses. The recommendation is cheap to reverse if the build test goes badly.
+
+## 4. Recommendation and Verification Plan
+
+**Recommendation: Option A, with a time box.** The analysis supports A: it preserves the model and pipeline that worked and spends effort on what is broken, platform compatibility. Refactoring A in checked steps captures part of B's maintainability advantage. C fails the basic requirement of running on the new system. A rests on one unverified assumption, that the old code is not deeply tied to old APIs, so the plan tests it first.
+
+**Time box and fallback.** The port gets a fixed spike of [TODO: e.g. one week]. If the old code then cannot build on Jazzy and publish one correct detection from recorded data, we move to Option B, reusing any capture or interface code that worked.
+
+**Verification plan.** Anyone can run each step from the repository, and each fails visibly.
+
+1. **Baseline before any change.** On the old system, run the detector over a fixed, recorded test set (a rosbag or image folder stored at [TODO: path]) that includes frames with each target object, frames with none, and difficult conditions (low light, partial occlusion, ArUco tags at 0.5-1.5 m height, rain or mud, and night frames without onboard IR or light, since CIRC includes a night task and penalizes emitted light in one area). Include both ArUco dictionaries (4x4_50, 4x4_100) and tags down to 5 cm. Record precision, recall, p50 and p95 latency, and frames per second on rover hardware; commit the results.
+2. **Build check.** In a clean Ubuntu 24.04 container or fresh install with Jazzy, `colcon build` must complete with zero errors and no missing dependencies listed in `package.xml`. Failure: any error, or a build that only works on one machine.
+3. **Function check.** Replaying the recorded test set with `ros2 bag play` must produce detection messages on the expected topic, with the expected message type and frame ID. The decoded marker ID must also appear on a screen automatically, as CIRC requires, with no manual lookup. Failure: no messages, wrong type, ID not shown, or detections on no-object frames.
+4. **Accuracy and speed check.** Re-run the baseline test set on the ported system. Acceptance: recall within 2 percentage points of baseline, precision within 2 points of baseline, p95 latency no more than 20% worse, and no drop below the frame rate the navigation stack needs ([TODO: required rate from the navigation code]). Failure blocks the merge. If the new packages really run better, p95 latency should improve, testing the team's claim directly. The deciders may adjust these thresholds only before the port starts.
+5. **Soak test.** Run 30 minutes in the practice environment. Acceptance: no crashes, no memory growth beyond [TODO: threshold], no dropped-message warnings.
+6. **Hardware test.** Run the full rover in the practice environment, then on the real rover (our existing merge gate).
+7. **Refactor check.** After each refactoring commit, re-run steps 2 through 4. Acceptance test for "more maintainable": adding a test object needs edits only to configuration and model files.
 
 
-### Option A: [Keep as much of the old system as we can while improving the maintainability ]
+## 5. Constraints That Bind the Decision
 
-Description: The old system is in a state of “it works,” but only on the old software. We want to convert the old code to work with the new dependencies and keep the main structure that we know works, while also improving its maintainability.
+The options raise four possible constraints. We checked each.
 
-Benefits: This should save time and leave us mostly testing and editing the code to work with the new software. With improved maintainability, it should also allow future work to be done faster.
+- **Code licenses.** Option A modifies our old code and dependencies, and Option B adds new ones. [TODO: list the license of the old package and each dependency, from `LICENSE` files and `package.xml`.] We expect all to be open source, but must confirm none is copyleft (such as AGPL) in a way that restricts distributing our software. If one is, A stays viable but that dependency is replaced.
+- **Model weights and training data.** The old weights may carry the license of the pretrained model they came from, and our training images may include outside material. This affects A (keeps the weights) and B (retrains). [TODO: record origin and license of weights and images.] If either is non-commercial or no-redistribution, we confirm competition use fits before committing the baseline. CIRC requires rovers to be "substantially designed, built, and programmed by team members" (Rover Rules §5), so we will ask the organizers (contact@cstag.ca) whether open-source libraries and pretrained weights qualify. A "no" favors retraining on our own data.
+- **Competition rules and data.** Neither rulebook states terms for using competition-provided data (URC says only that it will try to provide a 1 m elevation map, §1.e.xiii), and neither restricts software. CIRC may use imagery of participants and rovers (General §6) and bars scouting a task before completing it (Site Access), so test data must come from our own mock-ups. The binding rule is cost: URC caps fielded equipment at $26,000, including computers, and counts donated or re-used items at full value (§3.c.iii, §3.c.vi, §3.c.ix). New inference hardware, most likely under Option B, counts against it, so we check its cost first.
+- **Personal data.** The camera could capture bystanders, but inference runs on the rover and nothing leaves it, so this does not bind.
 
-Costs (Low): It shouldn’t take much to convert the old code, so the cost should be low, especially in time. That leaves us more time to build and test new features.
+None rules out an option today, but a copyleft dependency or restrictive weights license could change the decision, so we check both first.
 
-### Option B: [Rebuild the entire object detection from scratch]
+## 6. Delegation and Validation
 
-Description: The old code is too far into the unworkable zone with the new software and is too costly to reuse while also making it maintainable.
+**What was handed to AI tools.** Nothing so far, because our coding environment does not support built-in AI tooling well. We plan to use assistants only for explaining concepts (confirmed against official documentation), library syntax, and debugging error messages, not for whole nodes, message definitions, or the evaluation script.
 
-Benefits: This will give us a new code base built on the new software from the start. It will also be clean and far more sustainable, since we will build it step by step.
+**Checks that make this reasonable.**
+- Work happens on a separate branch that merges to main only after running on the practice environment and the real hardware (an existing gate).
+- Steps 2 through 5 are checks any AI-suggested change must pass. A change that compiles but alters behavior fails the accuracy check.
+- Rollback is reverting to main or reverting commits. Main keeps the old working state until the port passes.
+- We have no formal review gate, so for this work another team member reads each merge request first. [TODO: who.]
 
-Costs (Medium): Time consumption will be heavy, leaving us less time to test the new features. We would have to develop, test, and train a model to detect objects and tell the rest of the bot what action is needed.
+**Where I validate myself, and why.**
+- **The baseline.** I record and check these numbers by hand, because every threshold is measured against them and a wrong baseline makes a regression look like success.
+- **The test set.** I review the recorded set and labels, because missing hard cases or wrong labels make passing checks meaningless.
+- **Message interfaces and topic names.** I check these against what navigation expects, because a mismatch fails silently.
+- **Licenses.** I read the license and weights terms myself, because a wrong assumption is expensive to fix late.
+- **Any AI-suggested change to inference or preprocessing.** I verify it against the baseline, because small changes here shift accuracy without errors.
 
-### Option C: Do Nothing
-
-The cost is heavy, because the code does not work on the new software that the rest of the rover’s code is running on. This would leave the rover unable to compete, or, if it does compete, unable to meet all of its requirements.
-
-## Analysis
-
-Option A keeps the model and structure we already know work, so performance is known and only needs re-measuring after the port. Its complexity is moderate (fix what breaks, then clean up step by step) and its time cost is lowest. Option B has unknown performance until a new model is trained, high complexity, and a medium-to-high time cost, but the best long-term maintainability. Option C is simple today but doesn’t run on Jazzy and leaves us on unsupported software. Both A and B move us to Ubuntu 24.04 and Jazzy, which is a long-term-support release [link the ROS 2 Jazzy release page and migration notes]. We are uncertain how tightly the old code depends on old APIs, and our time estimates for A and B are guesses until we try building it [add results of a quick test build if you run one].
-
-## Recommendation and Verification Plan
-
-I recommend Option A. It keeps what we know works and spends our time on what is actually broken, leaving more time for new objects and features. Option B risks using most of our time redoing existing work, and Option C fails outright. If the old code still can’t build and run one detection on Jazzy, we will revisit Option B. Before changing anything, we will record the old system’s accuracy and speed as a baseline. We will know it worked when it builds cleanly on Ubuntu 24.04 with Jazzy, publishes detections from recorded test data.
-
-## Constraints
-
-None apply to this decision. All of the code is open source and freely available, so there are no licensing or IP restrictions on reusing or modifying it. The only data we will use is collected by our own hardware and provided by the competition hosts, and all of it is free to use with no conditions attached.
-
-## Delegation and Validation
-
-- **AI Tools Usage:** AI tools haven't been used yet. The coding environment doesn't have a good way to support the use of built in tools. We do plan on using it for answering questions. Mainly about conceptual topics that will then be researched as well as formatting for libraries, function calls, and debugging.
-
-- **Automatic Checks:** We use a separate branch that only gets merged to main when everything performs on the actual hardware.  Right now we don't have any existing review gates besides our terms. The practice environment is used to simulate what the rover does before moving the real rover. The rollback path would be going back to main branch or moving back in commits.
-
-- **Personal Checks:** I haven't done a personal check on the decision yet since we are just in the proposal stage.
+I have not yet done a personal check; this is still a proposal.
 
 ## Decision
 
-There are no decisions yet as we are still doing the proposals
+Status: **Proposed.** No decision has been made. The deciders (Jared, Zion, Noah) have not yet reviewed it. This section will record the outcome (accepted, rejected, or superseded), the date, and any conditions.
+
+## Revision Log
+
+| # | Feedback point (peer review) | Changed / Declined | Section | What changed / reason |
+|---|---|---|---|---|
+| 1 | The request combines two choices: what old software to retain and how to improve maintainability. | Changed | 1 (The decision) | Reduced to one decision (port, rewrite, or nothing). Maintainability is a criterion, and a larger redesign is moved to a separate RFC. |
+| 2 | A newcomer would not know what the old system contains. | Changed | 1 (What the old system contains) | Added a paragraph. Specifics are still a TODO until I fill in the repo details. |
+| 3 | A newcomer would not know what Jazzy changes. | Changed | 1 (What Jazzy changes) | Added LTS status, Tier 1 platform, and Gazebo Harmonic, cited to the release page, plus the team's package-change rationale. Package names are still a TODO. |
+| 4 | Performance, complexity, and time comparisons have no completed citations or project evidence. | Changed | 3 | Platform and complexity claims are now cited. Project evidence depends on the test build and baseline, which are not yet run. |
+| 5 | The Jazzy links and test-build results are placeholders. | Changed | 3, References | Links completed. Test-build results remain a TODO because the build has not been run. |
+| 6 | Claims such as "performance is known" are unsupported. [The rest of this comment was cut off.] | Changed | 3 | Reworded as an expectation pending the baseline. |
+
+## References
+
+- ROS 2 Jazzy Jalisco release page: https://docs.ros.org/en/jazzy/Releases/Release-Jazzy-Jalisco.html
+- REP 2000, ROS 2 Releases and Target Platforms: https://www.ros.org/reps/rep-2000.html
+- University Rover Challenge 2027, Requirements and Guidelines (Mars Society), http://urc.marssociety.org
+- CIRC 2027 Rules and Guidelines and Competition Tasks pages (CSTAG), https://circ.cstag.ca
+- ROS 2 Jazzy Jalisco released (Open Robotics): https://openrobotics.org/blog/2024/5/ros-jazzy-jalisco-released
+- object detection in rover_repository (https://github.com/OSURoboticsClub/Rover_2026_2027/tree/main/software/ros_packages/nav_autonomy/nav_autonomy)
